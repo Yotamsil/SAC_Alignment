@@ -17,7 +17,7 @@ from common.CRNN import crnn, crnn_sim, tcrnn
 
 class EmbedEncoder(nn.Module):
 
-    def __init__(self, sig_shape, patch_shape, dembed, model=['cnn', 'conformer'], mode='spat', use_cls=False, device='cpu', hierarchical=False):
+    def __init__(self, sig_shape, patch_shape, dembed, model=['cnn', 'conformer'], mode='spat', use_cls=False, device='cpu'):
         super(EmbedEncoder, self).__init__()
 
         self.sig_shape = sig_shape
@@ -91,7 +91,7 @@ class EmbedEncoder(nn.Module):
                 if model[1] == 'transformer':
                     self.embed = TransformerEncoder(d_model=self.dembed, nlayer=mhsa_nlayer, nhead=4, d_ff=self.dembed*4, dropout=0.1)
                 elif model[1] == 'conformer':
-                    self.embed = ConformerEncoder(encoder_dim=self.dembed, num_layers=mhsa_nlayer, num_attention_heads=4, feed_forward_expansion_factor=4, hierarchical=hierarchical)
+                    self.embed = ConformerEncoder(encoder_dim=self.dembed, num_layers=mhsa_nlayer, num_attention_heads=4, feed_forward_expansion_factor=4)
 
         elif len(model) == 1:
             if model[0] == 'crnn':
@@ -353,7 +353,7 @@ class EmbedDecoder(nn.Module):
  
 class SARSSL(nn.Module): 
 
-    def __init__(self, sig_shape=[256,256,2,2], patch_shape=(256,1), patch_mode='T', nmasked_patch=128*1, pretrain=True, pretrain_mode='masked', use_cls=False, downstream_token='all', downstream_head='mlp', downstream_embed='spec_spat', downstream_dlabel=1, device='cpu', pretrain_frozen_encoder=False, contrastive_learning=False, num_utterances=300, contrastive_learning_data_aug=False, obt=False, hsic=False, feature_sim_loss=False, feature_sim_loss_weight=1.0, feature_sim_sigma=1.0, feature_sim_temperature=0.3, hierarchical_feature_sim_room_temperature=0.2, hierarchical_feature_sim_room_sigma=1.0, hierarchical_feature_sim_doa_temperature=0.4, hierarchical_feature_sim_doa_sigma=0.4, nepoch=30, spec_dembed=512, spat_dembed=256, spectral_enc_input='all', debug=False, feature_stats=None, hierarchical=False, rec_loss=True, **kwargs):#vis=False):
+    def __init__(self, sig_shape=[256,256,2,2], patch_shape=(256,1), patch_mode='T', nmasked_patch=128*1, pretrain=True, pretrain_mode='masked', use_cls=False, downstream_token='all', downstream_head='mlp', downstream_embed='spec_spat', downstream_dlabel=1, device='cpu', pretrain_frozen_encoder=False, sac_loss=False, sac_loss_weight=1.0, sac_sigma=1.0, sac_temperature=0.3, nepoch=30, spec_dembed=512, spat_dembed=256, spectral_enc_input='all', debug=False, feature_stats=None, rec_loss=True, **kwargs):#vis=False):
         # patch_shape: size of each patch, (nf, nt)
         # patch_shape=(16,16), maskedpatch_mode='TF',
         # patch_shape=(256,1), maskedpatch_mode='T'
@@ -373,26 +373,16 @@ class SARSSL(nn.Module):
 
         self.pretrain = pretrain
         self.pretrain_frozen_encoder = pretrain_frozen_encoder
-        self.contrastive_learning = contrastive_learning
-        self.contrastive_learning_data_aug = contrastive_learning_data_aug
-        self.num_utterances = num_utterances
         self.device = device
         self.use_cls = use_cls
-        self.obt = obt
-        self.hsic = hsic
         self.nepoch = nepoch
         self.pretrain_mode = pretrain_mode
         self.spectral_enc_input = spectral_enc_input
         self.debug = debug
-        self.feature_sim_loss = feature_sim_loss
-        self.feature_sim_loss_weight = feature_sim_loss_weight
-        self.feature_sim_sigma = feature_sim_sigma
-        self.feature_sim_temperature = feature_sim_temperature
-        self.hierarchical_feature_sim_room_temperature = hierarchical_feature_sim_room_temperature
-        self.hierarchical_feature_sim_room_sigma = hierarchical_feature_sim_room_sigma
-        self.hierarchical_feature_sim_doa_temperature = hierarchical_feature_sim_doa_temperature
-        self.hierarchical_feature_sim_doa_sigma = hierarchical_feature_sim_doa_sigma
-        self.hierarchical = hierarchical
+        self.sac_loss = sac_loss
+        self.sac_loss_weight = sac_loss_weight
+        self.sac_sigma = sac_sigma
+        self.sac_temperature = sac_temperature
         self.rec_loss = rec_loss
         
         # Fixed normalization parameters
@@ -477,7 +467,7 @@ class SARSSL(nn.Module):
                  self.spec_encoder = EmbedEncoder(sig_shape=sig_shape, patch_shape=patch_shape, dembed=spec_dembed, model=spec_model, 
                                             mode='spec', use_cls=use_cls, device=self.device)
             self.spat_encoder = EmbedEncoder(sig_shape=sig_shape, patch_shape=patch_shape, dembed=spat_dembed, model=spat_model, 
-                                            mode='spat', use_cls=use_cls, device=self.device, hierarchical=self.hierarchical)
+                                            mode='spat', use_cls=use_cls, device=self.device)
 
         elif self.in_ver == 'single_ch_each_patch':
             self.spec_encoder = EmbedEncoder(sig_shape=[nf*nmic, nt, nreim, 1], patch_shape=patch_shape, dembed=int(spec_dembed/nmic), model=spec_model,
@@ -492,54 +482,21 @@ class SARSSL(nn.Module):
                 spec_dembed = spec_dembed + 1 
                 spat_dembed = spat_dembed + 1         
             
-            if self.hierarchical:
-                 dec_dembed = spec_dembed + spat_dembed * 2
-            else:
-                 dec_dembed = spec_dembed + spat_dembed
+            dec_dembed = spec_dembed + spat_dembed
 
             dec_model = ['', 'fc']
             # dec_model = ['conformer', 'fc']
             self.decoder = EmbedDecoder(sig_shape=sig_shape, patch_shape=patch_shape, dembed=dec_dembed, model=dec_model, use_cls=False)
             
-            if self.contrastive_learning or self.contrastive_learning_data_aug:
-                # Projection head for Contrastive Loss (Spatial)
-                self.cl_proj = nn.Sequential(
+            if self.sac_loss:
+                # Projection head for SAC Loss
+                # Projects spatial embedding to a latent space for similarity comparison
+                self.sac_proj = nn.Sequential(
                     nn.Linear(spat_dembed, spat_dembed),
                     nn.BatchNorm1d(spat_dembed),
                     nn.ReLU(),
-                    nn.Linear(spat_dembed, spat_dembed)
+                    nn.Linear(spat_dembed, 128) # Smaller dim for similarity
                 )
-                # Projection head for Contrastive Loss (Spectral)
-                self.cl_proj_spec = nn.Sequential(
-                    nn.Linear(spec_dembed, spec_dembed),
-                    nn.BatchNorm1d(spec_dembed),
-                    nn.ReLU(),
-                    nn.Linear(spec_dembed, spec_dembed)
-                )
-
-            if self.feature_sim_loss:
-                # Projection head for Feature Similarity Loss
-                # Projects spatial embedding to a latent space for similarity comparison
-                if self.hierarchical:
-                    # Two projection heads, each taking the full embedding dimension (since we duplicated output)
-                    split_dim = spat_dembed
-                    self.feat_sim_proj_doa = nn.Sequential(
-                        nn.Linear(split_dim, split_dim),
-                        nn.ReLU(),
-                        nn.Linear(split_dim, 128)
-                    )
-                    self.feat_sim_proj_room = nn.Sequential(
-                        nn.Linear(split_dim, split_dim),
-                        nn.ReLU(),
-                        nn.Linear(split_dim, 128)
-                    )
-                else:
-                    self.feat_sim_proj = nn.Sequential(
-                        nn.Linear(spat_dembed, spat_dembed),
-                        nn.BatchNorm1d(spat_dembed),
-                        nn.ReLU(),
-                        nn.Linear(spat_dembed, 128) # Smaller dim for similarity
-                    )
 
         
         elif pretrain_frozen_encoder:
@@ -557,7 +514,7 @@ class SARSSL(nn.Module):
 
         else:
             # specify downstream embedding
-            real_spat_dembed = spat_dembed * 2 if self.hierarchical else spat_dembed
+            real_spat_dembed = spat_dembed
             if self.embed_use4ds == 'spec_spat':
                 dembed_ds = spec_dembed + real_spat_dembed
             elif self.embed_use4ds == 'spec':
@@ -721,79 +678,9 @@ class SARSSL(nn.Module):
                 data_vis['embed_spec'] = embed_spec.detach() if hasattr(embed_spec, 'detach') else embed_spec
                 data_vis['embed_spat'] = embed_spat.detach() if hasattr(embed_spat, 'detach') else embed_spat
             
-            loss_cl_spat = torch.tensor(0.0, device=self.device)
-            loss_cl_spec = torch.tensor(0.0, device=self.device)
-            obt_loss = torch.tensor(0.0, device=self.device)
             if self.debug:
                  debug_stats = {} # Initialize early for accumulation
 
-            if (self.contrastive_learning or self.contrastive_learning_data_aug) and indices is not None:
-                # Spatial CL
-                z_spat = torch.mean(embed_spat, dim=1) # (nbatch, dembed)
-                z_proj_spat = self.cl_proj(z_spat)
-                
-                if self.contrastive_learning:
-                    label_spat = indices // self.num_utterances
-                elif self.contrastive_learning_data_aug:
-                    base_indices = (indices // 8) * 8
-                    offset = indices % 8
-                    mask = offset < 4
-                    label_spat = torch.where(mask, indices, base_indices)
-                
-                loss_cl_spat, cl_stats_spat = self.cl_loss(z_proj_spat, label_spat)
-                if self.debug and cl_stats_spat:
-                     for k, v in cl_stats_spat.items():
-                         debug_stats[f'cl_spat_{k}'] = v
-                
-                # Spectral CL
-                z_spec = torch.mean(embed_spec, dim=1) # (nbatch, dembed)
-                z_proj_spec = self.cl_proj_spec(z_spec)
-
-                if self.contrastive_learning:
-                    label_spec = indices % self.num_utterances
-                elif self.contrastive_learning_data_aug:
-                    # Reuse previously computed base_indices, offset, mask
-                    label_spec = torch.where(mask, base_indices, indices)
-
-                loss_cl_spec, cl_stats_spec = self.cl_loss(z_proj_spec, label_spec)
-                if self.debug and cl_stats_spec:
-                     for k, v in cl_stats_spec.items():
-                         debug_stats[f'cl_spec_{k}'] = v
-                
-            if self.obt or self.hsic:
-                if epoch is not None and epoch > (self.nepoch / 3):
-                    # OBT Orthogonality Loss
-                    # Push spatial encoder to be orthogonal to spectral encoder
-                    # Minimize cross-covariance
-                    # Flatten to (N, D)
-                    z_spat_v = torch.mean(embed_spat, dim=1) # (nbatch, dembed)
-                    z_spec_v = torch.mean(embed_spec, dim=1) # (nbatch, dembed)
-                    
-                    if self.hsic:
-                        # Minimize HSIC (independence)
-                        obt_loss = at_module.hsic(z_spat_v, z_spec_v)
-                    elif self.hierarchical:
-                        # Center
-                        dim = z_spat_v.shape[-1]//2
-                        z_spat_doa_v = z_spat_v[:, :dim] - z_spat_v[:, :dim].mean(dim=0)
-                        z_spat_room_v = z_spat_v[:, dim:] - z_spat_v[:, dim:].mean(dim=0)
-                        
-                        # Covariance
-                        cov = (z_spat_doa_v.T @ z_spat_room_v) / (nbatch - 1)
-                        
-                        # Loss = sum of squared elements
-                        obt_loss = cov.pow(2).sum()
-                    else:
-                        # Center
-                        z_spat_v = z_spat_v - z_spat_v.mean(dim=0)
-                        z_spec_v = z_spec_v - z_spec_v.mean(dim=0)
-                        
-                        # Covariance
-                        cov = (z_spat_v.T @ z_spec_v) / (nbatch - 1)
-                        
-                        # Loss = sum of squared elements
-                        obt_loss = cov.pow(2).sum()
-                    
             # Final Loss Calculation
             # Organize losses to sum to 1 with equal weights
             losses = []
@@ -802,15 +689,7 @@ class SARSSL(nn.Module):
             else:
                  loss_gen = torch.tensor(0.0, device=self.device)
 
-            if (self.contrastive_learning or self.contrastive_learning_data_aug) and indices is not None:
-                losses.append(loss_cl_spat)
-                losses.append(loss_cl_spec)
-            
-            if (self.obt or self.hsic) and epoch is not None and epoch > (self.nepoch / 3):
-                 losses.append(obt_loss)
-            
-            
-            if self.feature_sim_loss:
+            if self.sac_loss:
                 # x is [nbatch, nmic, nf, nt, nreim]
                 # spatial_features_from_stft expects [B, 2, F, T] complex
                 # Assuming nmic=2. 
@@ -819,19 +698,19 @@ class SARSSL(nn.Module):
                 with torch.no_grad():
                     feats = at_module.spatial_features_from_stft(x_complex, sample_rate=16000)
                 
-                loss_feat_sim, feat_sim_metrics = self.feature_similarity_loss_hierarchical(embed_spat, feats, return_metrics=gen_metrics) if self.hierarchical else self.feature_similarity_loss(embed_spat, feats, return_metrics=gen_metrics)
-                loss_feat_sim = loss_feat_sim * self.feature_sim_loss_weight
+                loss_sac, sac_metrics = self.sac_loss_func(embed_spat, feats, return_metrics=gen_metrics)
+                loss_sac = loss_sac * self.sac_loss_weight
                 
-                if self.feature_sim_loss:
-                    losses.append(loss_feat_sim)
+                if self.sac_loss:
+                    losses.append(loss_sac)
                 
                 if gen_metrics:
-                    data_vis['metrics'] = feat_sim_metrics
+                    data_vis['metrics'] = sac_metrics
 
                 if self.debug:
-                    debug_stats['loss_feat_sim'] = loss_feat_sim.item()
+                    debug_stats['loss_sac'] = loss_sac.item()
             
-            loss = sum(losses) / len(losses)
+            loss = sum(losses) / len(losses) if len(losses) > 0 else torch.tensor(0.0, device=self.device)
 
             if self.debug:
                  # debug_stats already exists and has CL info
@@ -845,28 +724,13 @@ class SARSSL(nn.Module):
                  if 'embed_spec' in locals():
                      debug_stats['embed_spec_norm'] = torch.norm(embed_spec, dim=-1).mean().item()
                      debug_stats['embed_spec_var'] = torch.var(embed_spec, dim=-1).mean().item()
-
-                 if 'z_spat' in locals():
-                     debug_stats['z_spat_norm'] = torch.norm(z_spat, dim=-1).mean().item()
-                     debug_stats['z_spat_var'] = torch.var(z_spat, dim=-1).mean().item()
-
-                 if 'z_spec' in locals():
-                     debug_stats['z_spec_norm'] = torch.norm(z_spec, dim=-1).mean().item()
-                     debug_stats['z_spec_var'] = torch.var(z_spec, dim=-1).mean().item()
-                     
-                 if (self.contrastive_learning or self.contrastive_learning_data_aug) and indices is not None:
-                     debug_stats['loss_cl_spat'] = loss_cl_spat.item()
-                     debug_stats['loss_cl_spec'] = loss_cl_spec.item()
-                     
-                 if self.obt:
-                     debug_stats['obt_loss'] = obt_loss.item()
                      
                  data_vis['debug_stats'] = debug_stats
             
-            if 'loss_feat_sim' not in locals():
-                loss_feat_sim = torch.tensor(0.0, device=self.device)
+            if 'loss_sac' not in locals():
+                loss_sac = torch.tensor(0.0, device=self.device)
 
-            return loss, diff, data_vis, loss_cl_spat, loss_cl_spec, obt_loss, loss_gen, loss_feat_sim
+            return loss, diff, data_vis, loss_gen, loss_sac
 
 
         elif self.pretrain_frozen_encoder:
@@ -937,7 +801,7 @@ class SARSSL(nn.Module):
             
             data_vis['mask'], data_vis['pred'], data_vis['tar'] = self.vis_results(mask_patches=mask, pred_patches=pred, tar_patches=tar)
             
-            return loss, loss*0.0, data_vis, torch.tensor(0.0, device=self.device), torch.tensor(0.0, device=self.device), torch.tensor(0.0, device=self.device)
+            return loss, loss*0.0, data_vis, loss, torch.tensor(0.0, device=self.device)
         else:
             ## Patch (frame) spliting
             data = x.permute(0, 2, 3, 4, 1) # (nbatch, nf, nt, nreim, nmic)
@@ -1053,131 +917,18 @@ class SARSSL(nn.Module):
          
         return loss 
 
-    def cl_loss(self, z, labels, neutral_mask=None):
-        """ Calculate Supervised Contrastive Loss
-            Args: z - (nbatch, dim)
-                  labels - (nbatch)
-                  neutral_mask - (nbatch, nbatch) Optional mask where 1 indicates pairs to ignore (neutral)
-            Returns: loss
+
+
+    def sac_loss_func(self, embed_spat, spatial_features, temperature=None, eps=1e-8, return_metrics=False):
         """
-        device = z.device
-        temperature = 0.07
-
-        # Normalize embeddings
-        z = F.normalize(z, dim=1)
-
-        # Calculate similarity matrix
-        sim_matrix = torch.matmul(z, z.T) / temperature # (nbatch, nbatch)
-        exp_sim_matrix = torch.exp(sim_matrix)
-
-        # get labels (rir index)
-        # labels = indices // self.num_utterances # (nbatch)
-        
-        # Create masks
-        self_mask = torch.eye(z.shape[0], device=device)
-        pos_mask = (labels.unsqueeze(0) == labels.unsqueeze(1)).float()
-        neg_mask = 1 - pos_mask
-        
-        # P(i) set size (number of positives excluding self)
-        # We need to adjust p_i if neutral matches were counted as positives (unlikely given logic, but safe to check)
-        # Actually p_i is sum of pos_mask. If a neutral pair was in pos_mask, we'd remove it later.
-        # But for now p_i assumes all positives are valid.
-        
-        if neutral_mask is not None:
-             # Ensure neutral mask has 0 on diagonal
-             neutral_mask = neutral_mask.float() * (1 - self_mask)
-             exp_sim_matrix = exp_sim_matrix * (1 - neutral_mask)
-
-
-        # Denominator: sum over A(i) (all other samples)
-        # sum_{a \in A(i)} exp(sim) = sum_{all} exp(sim) - exp(self_sim)
-        denom_sum = exp_sim_matrix.sum(dim=1) - torch.diag(exp_sim_matrix) # (nbatch)
-
-        # Numerator: exp(sim(z_i, z_p)) for p in P(i)
-        # We need log(exp(sim_ip) / denom) = sim_ip/tau - log(denom)
-        
-        # logic:
-        # L = sum_{i} -1/|P(i)| sum_{p in P(i)} log ( exp(sim_ip)/denom )
-        #   = sum_{i} -1/|P(i)| sum_{p in P(i)} ( sim_ip - log(denom) )
-        
-        # Extract sim_ip for positive pairs (excluding self)
-        # mask out self matches from pos_mask for selection
-        pos_mask_no_self = pos_mask - self_mask
-        
-        if neutral_mask is not None:
-             # Ensure neutral pairs are not treated as positives
-             pos_mask_no_self = pos_mask_no_self * (1 - neutral_mask)
-
-        # Recalculate p_i based on effective positives
-        p_i = pos_mask_no_self.sum(dim=1)
-        # Avoid division by zero if there are no positives
-        p_i = torch.max(p_i, torch.ones_like(p_i))
-
-        # We can implement this efficiently:
-        # log_prob = sim_matrix - torch.log(denom_sum).unsqueeze(1)
-        # loss_i = - (log_prob * pos_mask_no_self).sum(dim=1) / p_i
-        # loss = loss_i.mean()
-        
-        log_prob = sim_matrix - torch.log(denom_sum).unsqueeze(1) # (nbatch, nbatch)
-        
-        # if True: # Debug printing
-        #      with torch.no_grad():
-        #          sim_mean = sim_matrix.mean().item()
-        #          sim_std = sim_matrix.std().item()
-        #          pos_count = pos_mask_no_self.sum().item()
-        #          denom_mean = denom_sum.mean().item()
-        #          print(f"CL Debug: Sim Mean: {sim_mean:.4f}, Sim Std: {sim_std:.4f}, Pos Count: {pos_count}, Denom Mean: {denom_mean:.4f}")
-        #          if pos_count == 0:
-        #              print("CL Debug: NO POSITIVES!")
-        #          # Check if embeddings are collapsed
-        #          z_std = z.std(dim=0).mean().item()
-        #          print(f"CL Debug: Z std (dim=0): {z_std:.6f}")
-
-        # Sum log probs for positive pairs
-        sum_log_prob_pos = (log_prob * pos_mask_no_self).sum(dim=1) # (nbatch)
-        
-        loss = - (sum_log_prob_pos / p_i).mean()
-        
-        debug_stats = {}
-        if self.debug:
-             with torch.no_grad():
-                  # Stats
-                  sim_mean = sim_matrix.mean().item()
-                  sim_std = sim_matrix.std().item()
-                  
-                  # Positive similarities (excluding self)
-                  pos_vals = sim_matrix[pos_mask_no_self.bool()]
-                  pos_sim_mean = pos_vals.mean().item() if pos_vals.numel() > 0 else 0.0
-                  
-                  # Negative similarities (excluding self, which is 0 in neg_mask)
-                  # neg_mask excludes diagonal (since pos_mask includes it)
-                  neg_vals = sim_matrix[neg_mask.bool()]
-                  neg_sim_mean = neg_vals.mean().item() if neg_vals.numel() > 0 else 0.0
-                  
-                  denom_mean = denom_sum.mean().item()
-                  avg_num_pos = p_i.mean().item()
-
-                  debug_stats = {
-                      'sim_mean': sim_mean,
-                      'sim_std': sim_std,
-                      'pos_sim_mean': pos_sim_mean,
-                      'neg_sim_mean': neg_sim_mean,
-                      'denom_mean': denom_mean,
-                      'avg_num_pos': avg_num_pos
-                  }
-
-        return loss, debug_stats
-
-    def feature_similarity_loss(self, embed_spat, spatial_features, temperature=None, eps=1e-8, return_metrics=False):
-        """
-        Calculate Feature Similarity Loss using a cue-weighted contrastive approach.
+        Calculate SAC Loss using a cue-weighted contrastive approach.
         
         Args:
             embed_spat: [B, npatch, dembed] or [B, dembed]
             spatial_features: dict of raw features
         """
         if temperature is None:
-            temperature = self.feature_sim_temperature
+            temperature = self.sac_temperature
 
         # 1. Aggregate embeddings: Mean over patches if necessary
         if embed_spat.dim() == 3:
@@ -1185,7 +936,7 @@ class SARSSL(nn.Module):
         else:
             z = embed_spat
             
-        z_proj = self.feat_sim_proj(z) # [B, 128]      
+        z_proj = self.sac_proj(z) # [B, 128]      
         
         # 2. & 3. Calculate Loss using helper
         # Features: ipd_cos, ipd_sin, ild, coherence, tdoa
@@ -1194,68 +945,14 @@ class SARSSL(nn.Module):
         # feature_keys = ['coherence_low', 'coherence_mid', 'coherence_high', 'gcc_phat_max', 'tdoa', 'iacc_max', 'decay_slope_median', 'decay_slope_p10', 'decay_slope_p90']
         feature_keys = ['coherence_low', 'coherence_mid', 'coherence_high', 'gcc_phat_max', 'tdoa']
         #sigma = 0.5 * np.sqrt(len(feature_keys))
-        sigma = self.feature_sim_sigma
-        loss, metrics = self._calc_single_feat_sim_loss(z_proj, spatial_features, feature_keys, temperature, sigma, eps, return_metrics)
+        sigma = self.sac_sigma
+        loss, metrics = self._calc_single_sac_loss(z_proj, spatial_features, feature_keys, temperature, sigma, eps, return_metrics)
 
         return loss, metrics
 
-    def feature_similarity_loss_hierarchical(self, embed_spat, spatial_features, doa_temperature=None, room_temperature=None, doa_sigma=None, room_sigma=None, eps=1e-8, return_metrics=False):
-        """
-        Hierarchical Feature Similarity Loss.
-        Splits embedding into DOA and Room halves and calculates separate losses.
-        
-        DOA features: ['ild_mean', 'coherence_mean', 'tdoa']
-        Room features: ['coherence_low', 'coherence_mid', 'coherence_high', 'gcc_phat_max', 'hf_lf_ratio']
-        """
-        if doa_temperature is None:
-            doa_temperature = self.hierarchical_feature_sim_doa_temperature
-        if room_temperature is None:
-            room_temperature = self.hierarchical_feature_sim_room_temperature
-        if doa_sigma is None:
-            doa_sigma = self.hierarchical_feature_sim_doa_sigma
-        if room_sigma is None:
-            room_sigma = self.hierarchical_feature_sim_room_sigma
 
-        # doa_features = ['ild_mean', 'coherence_mean', 'tdoa']
-        # room_features = ['coherence_low', 'coherence_mid', 'coherence_high', 'gcc_phat_max', 'hf_lf_ratio']
-        doa_features = ['tdoa']
-        # room_features = ['coherence_low', 'coherence_mid', 'coherence_high', 'gcc_phat_max', 'iacc_max', 'decay_slope_median', 'decay_slope_p10', 'decay_slope_p90', 'mod_low_high_ratio', 'early_late_ratio_mean', 'early_late_ratio_median']
-        # room_features = ['coherence_low', 'coherence_mid', 'coherence_high', 'gcc_phat_max', 'iacc_max', 'decay_slope_median', 'decay_slope_p10', 'decay_slope_p90']
-        room_features = ['coherence_low', 'coherence_mid', 'coherence_high', 'gcc_phat_max']
-        # 1. Aggregate and split embeddings
-        if embed_spat.dim() == 3:
-            z = embed_spat.mean(dim=1) # [B, dembed]
-        else:
-            z = embed_spat
-            
-        dim = z.shape[-1]
-        z_doa = z[:, :dim//2]   # First half for DOA
-        z_room = z[:, dim//2:]  # Second half for Room
-        
-        # 2. Project
-        z_proj_doa = self.feat_sim_proj_doa(z_doa)   # [B, 128]
-        z_proj_room = self.feat_sim_proj_room(z_room) # [B, 128]
 
-        # 3. Calculate Loss for DOA
-        loss_doa, metrics_doa = self._calc_single_feat_sim_loss(
-            z_proj_doa, spatial_features, doa_features, doa_temperature, doa_sigma, eps, return_metrics)
-        
-        # 4. Calculate Loss for Room
-        loss_room, metrics_room = self._calc_single_feat_sim_loss(
-            z_proj_room, spatial_features, room_features, room_temperature, room_sigma, eps, return_metrics)
-        
-        loss = (loss_doa + loss_room) / 2.0
-        
-        metrics = None
-        if return_metrics:
-            metrics = {
-                'doa': metrics_doa,
-                'room': metrics_room
-            }
-            
-        return loss, metrics
-
-    def _calc_single_feat_sim_loss(self, z_proj, spatial_features, feature_keys, temperature, sigma, eps, return_metrics):
+    def _calc_single_sac_loss(self, z_proj, spatial_features, feature_keys, temperature, sigma, eps, return_metrics):
         """Helper to calculate cue-weighted contrastive loss for a single set of features."""
         
         kv_pairs = []

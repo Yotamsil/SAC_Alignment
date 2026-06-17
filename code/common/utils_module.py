@@ -752,7 +752,7 @@ def spatial_features_from_stft(
 
     coh_var = coh_freq.var(dim=1) # [B]
     
-    # Split coherence into frequency bands for feature-similarity losses
+    # Split coherence into frequency bands for sac losses
     # Bands: low < 500 Hz, mid 500-2500 Hz, high > 2500 Hz
     freqs = torch.linspace(0, sample_rate / 2, F_bins, device=device)
     low_mask = freqs < 500.0

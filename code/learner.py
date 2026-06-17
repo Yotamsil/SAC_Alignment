@@ -88,14 +88,12 @@ class Learner(ABC):
 		loss = 0
 		if return_diff:
 			diff = 0
-			loss_cl_spat_avg = 0
-			loss_cl_spec_avg = 0
-			obt_loss_avg = 0
 			loss_gen_avg = 0
-			loss_feat_sim_avg = 0 # Initialize loss_feat_sim_avg
+			loss_sac_avg = 0 # Initialize loss_sac_avg
 
 		optimizer.zero_grad()
 		pbar = tqdm(enumerate(dataset), total=len(dataset), leave=False) 
+		vis_batch = {}
 
 		for batch_idx, data in pbar:
 			if epoch is not None: pbar.set_description('Epoch {}'.format(epoch))
@@ -106,18 +104,15 @@ class Learner(ABC):
 			
 			in_batch, = self.data_preprocess(mic_sig_batch, None)
 
-			with torch.cuda.amp.autocast(enabled=self.use_amp):
+			with torch.amp.autocast('cuda', enabled=self.use_amp):
 				if 'indices' in locals():
-					loss_batch, diff_batch, vis_batch, loss_cl_spat, loss_cl_spec, obt_batch, loss_gen_batch, loss_feat_sim_batch = self.model(in_batch, indices=indices, epoch=epoch) # Unpack loss_feat_sim_batch
+					loss_batch, diff_batch, vis_batch, loss_gen_batch, loss_sac_batch = self.model(in_batch, indices=indices, epoch=epoch) # Unpack loss_sac_batch
 				else:
-					loss_batch, diff_batch, vis_batch, loss_cl_spat, loss_cl_spec, obt_batch, loss_gen_batch, loss_feat_sim_batch = self.model(in_batch, epoch=epoch) # Unpack loss_feat_sim_batch
+					loss_batch, diff_batch, vis_batch, loss_gen_batch, loss_sac_batch = self.model(in_batch, epoch=epoch) # Unpack loss_sac_batch
 			loss_batch = loss_batch.mean() # for multiple gpus
 			diff_batch = diff_batch.mean()
-			loss_cl_spat = loss_cl_spat.mean()
-			loss_cl_spec = loss_cl_spec.mean()
-			obt_batch = obt_batch.mean()
 			loss_gen_batch = loss_gen_batch.mean()
-			loss_feat_sim_batch = loss_feat_sim_batch.mean() # Ensure it's a scalar
+			loss_sac_batch = loss_sac_batch.mean() # Ensure it's a scalar
 
 			if self.use_amp:
 				self.scaler.scale(loss_batch).backward()
@@ -139,17 +134,10 @@ class Learner(ABC):
 			if hasattr(model_core, 'rec_loss') and model_core.rec_loss:
 				pbar_dict['loss_gen'] = loss_gen_batch.item()
 			
-			if hasattr(model_core, 'contrastive_learning') and model_core.contrastive_learning or \
-			   (hasattr(model_core, 'contrastive_learning_data_aug') and model_core.contrastive_learning_data_aug):
-				pbar_dict['cl_spat'] = loss_cl_spat.item()
-				pbar_dict['cl_spec'] = loss_cl_spec.item()
-			
-			if hasattr(model_core, 'obt') and model_core.obt or \
-			   (hasattr(model_core, 'hsic') and model_core.hsic):
-				pbar_dict['obt'] = obt_batch.item()
-				
-			if hasattr(model_core, 'feature_sim_loss') and model_core.feature_sim_loss:
-				pbar_dict['feat_sim'] = loss_feat_sim_batch.item()
+
+
+			if hasattr(model_core, 'sac_loss') and model_core.sac_loss:
+				pbar_dict['sac'] = loss_sac_batch.item()
 			
 			pbar.set_postfix(**pbar_dict)
 			# pbar.set_postfix(loss=loss.item())
@@ -158,11 +146,9 @@ class Learner(ABC):
 			loss += loss_batch.item()
 			if return_diff: 
 				diff += diff_batch.item()
-				loss_cl_spat_avg += loss_cl_spat.item()
-				loss_cl_spec_avg += loss_cl_spec.item()
-				obt_loss_avg += obt_batch.item()
+
 				loss_gen_avg += loss_gen_batch.item()
-				loss_feat_sim_avg += loss_feat_sim_batch.item() # Accumulate loss_feat_sim_avg
+				loss_sac_avg += loss_sac_batch.item() # Accumulate loss_sac_avg
 			
 			if self.debug and self.debug_log_path and epoch is not None:
 				# Log 4 times per epoch: at 25%, 50%, 75%, and 100% (approx)
@@ -180,17 +166,16 @@ class Learner(ABC):
 					except Exception as e:
 						print(f"Failed to write debug log: {e}")
 
-		loss /= len(pbar)
+		n_batches = max(1, len(pbar))
+		loss /= n_batches
 		if return_diff: 
-			diff /= len(pbar)
-			loss_cl_spat_avg /= len(pbar)
-			loss_cl_spec_avg /= len(pbar)
-			obt_loss_avg /= len(pbar)
-			loss_gen_avg /= len(pbar)
-			loss_feat_sim_avg /= len(pbar) # Average loss_feat_sim_avg
+			diff /= n_batches
+
+			loss_gen_avg /= n_batches
+			loss_sac_avg /= n_batches # Average loss_sac_avg
 
 		if return_diff: 
-			return loss, diff, vis_batch, loss_cl_spat_avg, loss_cl_spec_avg, obt_loss_avg, loss_gen_avg, loss_feat_sim_avg # Return loss_feat_sim_avg
+			return loss, diff, vis_batch, loss_gen_avg, loss_sac_avg # Return loss_sac_avg
 		else:
 			return loss
 
@@ -202,11 +187,8 @@ class Learner(ABC):
 			loss = 0
 			if return_diff: 
 				diff = 0
-				loss_cl_spat_avg = 0
-				loss_cl_spec_avg = 0
-				obt_loss_avg = 0
 				loss_gen_avg = 0
-				loss_feat_sim_avg = 0
+				loss_sac_avg = 0
 				cka_avg = 0
 
 				if analyze_rank:
@@ -226,12 +208,13 @@ class Learner(ABC):
 				if gen_metrics:
 					metrics_collection = None
 
+			vis_batch = {}
 			for data in dataset:
 				mic_sig_batch = data[0]
 				in_batch, = self.data_preprocess(mic_sig_batch, None)
 
-				with torch.cuda.amp.autocast(enabled=self.use_amp):
-					loss_batch, diff_batch, vis_batch, loss_cl_spat, loss_cl_spec, obt_batch, loss_gen_batch, loss_feat_sim_batch = self.model(in_batch, gen_metrics=gen_metrics) 
+				with torch.amp.autocast('cuda', enabled=self.use_amp):
+					loss_batch, diff_batch, vis_batch, loss_gen_batch, loss_sac_batch = self.model(in_batch, gen_metrics=gen_metrics) 
 
 				loss_batch = loss_batch.mean() 
 				diff_batch = diff_batch.mean()
@@ -239,11 +222,9 @@ class Learner(ABC):
 				loss += loss_batch.item()
 				if return_diff: 
 					diff += diff_batch.item()
-					loss_cl_spat_avg += loss_cl_spat.mean().item()
-					loss_cl_spec_avg += loss_cl_spec.mean().item()
-					obt_loss_avg += obt_batch.mean().item()
+
 					loss_gen_avg += loss_gen_batch.mean().item()
-					loss_feat_sim_avg += loss_feat_sim_batch.mean().item() # Accumulate
+					loss_sac_avg += loss_sac_batch.mean().item() # Accumulate
 					
 					if 'embed_spec' in vis_batch and 'embed_spat' in vis_batch:
 						e_spec = vis_batch['embed_spec'].reshape(-1, vis_batch['embed_spec'].shape[-1])
@@ -300,15 +281,14 @@ class Learner(ABC):
 						
 						update_collection(metrics_collection, m)
 
-			loss /= len(dataset)
+			n_batches = max(1, len(dataset))
+			loss /= n_batches
 			if return_diff: 
-				diff /= len(dataset)
-				loss_cl_spat_avg /= len(dataset)
-				loss_cl_spec_avg /= len(dataset)
-				obt_loss_avg /= len(dataset)
-				loss_gen_avg /= len(dataset)
-				loss_feat_sim_avg /= len(dataset)
-				cka_avg /= len(dataset)
+				diff /= n_batches
+
+				loss_gen_avg /= n_batches
+				loss_sac_avg /= n_batches
+				cka_avg /= n_batches
 
 			if return_diff: 
 				rank_analysis = {}
@@ -345,7 +325,7 @@ class Learner(ABC):
 					result_batch = self.pretrain_evaluate(pred_batch=vis_batch['pred'], gt_batch=vis_batch['tar'], mask_batch=vis_batch['mask'])
 					return loss, diff, vis_batch, result_batch # only return visual data of the last batch
 				else:
-					return loss, diff, vis_batch, loss_cl_spat_avg, loss_cl_spec_avg, cka_avg, obt_loss_avg, loss_gen_avg, loss_feat_sim_avg, rank_analysis, metrics_collection if gen_metrics else None
+					return loss, diff, vis_batch, cka_avg, loss_gen_avg, loss_sac_avg, rank_analysis, metrics_collection if gen_metrics else None
 
 			else:
 				return loss
@@ -375,7 +355,7 @@ class Learner(ABC):
 
 			in_batch, gt_batch = self.data_preprocess(mic_sig_batch, gt_batch)
 
-			with torch.cuda.amp.autocast(enabled=self.use_amp):
+			with torch.amp.autocast('cuda', enabled=self.use_amp):
 				pred_batch, embed_batch = self.model(in_batch)
 				loss_batch = self.loss(pred_batch = pred_batch, gt_batch = gt_batch)
 
@@ -400,9 +380,10 @@ class Learner(ABC):
 				metric_batch = self.evaluate(pred_batch=pred_batch, gt_batch=gt_batch)
 				metric += metric_batch 
 
-		loss /= len(pbar)
+		n_batches = max(1, len(pbar))
+		loss /= n_batches
 		if return_metric: 
-			metric /= len(pbar)
+			metric /= n_batches
 
 		if return_metric: 
 			return loss, metric
@@ -427,7 +408,7 @@ class Learner(ABC):
 				gt_batch = data[1]
 				in_batch, gt_batch = self.data_preprocess(mic_sig_batch, gt_batch)
 
-				with torch.cuda.amp.autocast(enabled=self.use_amp):
+				with torch.amp.autocast('cuda', enabled=self.use_amp):
 					pred_batch, embed_batch = self.model(in_batch)
 					loss_batch = self.loss(pred_batch=pred_batch, gt_batch=gt_batch)
 
@@ -447,9 +428,10 @@ class Learner(ABC):
 					embed += [embed_batch]
 					gt += [gt_batch]
 
-			loss /= len(dataset)
+			n_batches = max(1, len(dataset))
+			loss /= n_batches
 			if return_metric: 
-				metric /= len(dataset)
+				metric /= n_batches
 				if return_std:
 					all_metrics = np.concatenate(all_metrics, axis=0) # (Total_samples, 1) or (Total_samples,)
 					metric_std = np.std(all_metrics)

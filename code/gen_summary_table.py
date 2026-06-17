@@ -16,33 +16,14 @@ def main():
     
     # Predefined names for specific timestamps
     model_name_map = {
-        "12281023": "CCSR Run 1",
-        "12281234": "CCSR + Feat Sim",
-        "01061410": "Autoenc + Pseudo-Hierarchical Feat Sim",
-        "01081544": "Autoenc + Feat Sim wo. ILD and HF_LF, temp 0.1",
-        "01111059": "Autoenc + Pseudo-Hierarchical Feat Sim wo. ILD and HF_LF, doa_temp 0.3, room_temp 0.07",
-        "01111117": "Autoenc + Pseudo-Hierarchical Feat Sim, mono spectral,  wo. ILD and HF_LF, doa_temp 0.3, room_temp 0.07",
-        "01122345": "Autoenc + Feat Sim w. Newest Features (decay slope etc), temp 0.1",
-        "01131440": "Autoenc + Feat Sim w. Newest Features (decay slope etc), Hierarchical, sigma 1/1, temp 0.3/0.07",
-        "01141100": "Autoenc + Feat Sim w. Newest Features (decay slope etc), Hierarchical, sigma 0.4/1.6, temp 0.3/0.07",
-        "01151136": "Autoenc + Feat Sim w. Some Of The Newest Features (decay slope etc), Hierarchical, sigma 0.4/0.5*sqrt(dim), temp 0.1/0.07",
-        "01161203": "Autoenc + Feat Sim w. Some Of The Newest Features (decay slope etc), Hierarchical, sigma 0.4/0.5*sqrt(dim), temp 0.4/0.2",
-        "01190956": "Autoenc + Feat Sim w. Some Of The Newest Features (decay slope etc), OBT, Hierarchical, sigma 0.4/0.5*sqrt(dim), temp 0.4/0.2",
-        "01231932": "Autoenc ONLY",
-        "01261622": "CCSR + Feat Sim w. 5 features (coherences, gcc max, tdoa), BN, sigma 1, temp 0.5",
-        "01271707": "CCSR + New Version of Feat Sim w. 5 features (coherences, gcc max, tdoa), BN, sigma 1, temp 0.07",
-        "01272122": "CCSR + New Version of Feat Sim w. minus sim_max, 5 features (coherences, gcc max, tdoa), BN, sigma 1, temp 0.07",
-        "02010901": "CCSR + FeatSim",
-        "02021006": "AE + FeatSim",
-        "02041034": "CCSR Run 2",
-        "02041438": "No Pretrain",
-        "02121359": "Only FeatSim"
+        "TIMESTAMP": "DESCRIPTION",
     }
     
     models = args.m
     tasks = args.t
     
-    base_path = "/storage/yotam/SAR-SSL/SAR-SSL/exp"
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    base_path = os.path.abspath(os.path.join(script_dir, "..", "exp"))
     output_dir = os.path.join(base_path, "summary_tables")
     os.makedirs(output_dir, exist_ok=True)
     

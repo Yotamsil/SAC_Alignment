@@ -972,27 +972,10 @@ class MicrophoneSignalOrRIR():
         save_dp=False,
         gpu_conv=False,
         seed=1,
-        contrastive_learning=False,
-        num_utterances_for_cl: int=300,
-        contrastive_learning_data_aug: bool=False,
-        spat_aug_coef: float=1.0,
-        spec_aug_coef: float=1.0,
         ):
 
         # print(seed+idx)
-        if contrastive_learning:
-            # For contrastive learning:
-            # 1. Same utterance for different rooms (Spectrally positive): 
-            #    We need same src_idx and same random state for source selection.
-            #    We use src_idx = idx % num_utterances_for_cl.
-            #    We set seed based on src_idx so that WSJ0Dataset picks the same utterance.
-            src_idx = idx % num_utterances_for_cl
-            np.random.seed(seed=seed+src_idx)
-        elif contrastive_learning_data_aug:
-            # Base sample seed
-            np.random.seed(seed=seed+idx)
-        else:
-            np.random.seed(seed=seed+idx)
+        np.random.seed(seed=seed+idx)
         
         sa_cfg = sa_cfgs[idx]
 
@@ -1029,13 +1012,7 @@ class MicrophoneSignalOrRIR():
         sa_cfg['T60_edc'] = T60_edc
         
         # Get source signal
-        if contrastive_learning:
-             # src_idx is already calculated above
-             pass
-        elif contrastive_learning_data_aug:
-             src_idx = np.random.randint(0, srcdataset.__len__())
-        else:
-             src_idx = np.random.randint(0, srcdataset.__len__())
+        src_idx = np.random.randint(0, srcdataset.__len__())
         
         src_sig = srcdataset.__getitem__(src_idx)
         src_sig = src_sig[:, 0:sa_cfg['src_traj_pts'].shape[-1]]
@@ -1091,55 +1068,14 @@ class MicrophoneSignalOrRIR():
         # Save data
         Path(save_to).mkdir(parents=True, exist_ok=True)
         
-        if contrastive_learning_data_aug:
-            # Save 8 versions
-            # 0: Original
-            base_idx = idx * 8
-            
-            # Helper to save
-            def save_version(i, s, s_dp, tag=""):
-                 # Normalize
-                 max_val = np.max(np.abs(s))
-                 if s_dp is not None:
-                     max_val = max(max_val, np.max(np.abs(s_dp)))
-                 if max_val > 0:
-                     s = s / max_val * 0.9
-                     if s_dp is not None: s_dp = s_dp / max_val * 0.9
 
-                 soundfile.write(os.path.join(save_to, f'{base_idx + i}.wav'), s, fs)
-                 if save_dp and s_dp is not None:
-                     soundfile.write(os.path.join(save_to, f'{base_idx + i}_dp.wav'), s_dp, fs)
-                 np.savez(os.path.join(save_to, f'{base_idx + i}_info.npz'), **{**sa_cfg, **annos, 'aug_tag': tag})
-
-            # Original
-            save_version(0, mic_sig, mic_sig_dp, "original")
-            
-            # 3 Spatial Augmentations
-            # We explicitly want:
-            # 1: Swap
-            # 2: Delay Ch0
-            # 3: Delay Ch1
-            for i in range(1, 4):
-                 # i-1 maps to 0,1,2 for the aug_idx logic
-                 np.random.seed(seed + idx*100 + i) 
-                 aug_sig, aug_dp = self.augment_spatial(mic_sig, mic_sig_dp, fs, i-1, aug_coef=spat_aug_coef)
-                 save_version(i, aug_sig, aug_dp, "spatial")
-                
-            # 4 Spectral Augmentations
-            for i in range(4, 8):
-                np.random.seed(seed + idx*100 + i)
-                aug_sig, aug_dp = self.augment_spectral(mic_sig, mic_sig_dp, fs, aug_coef=spec_aug_coef)
-
-                save_version(i, aug_sig, aug_dp, "spectral")
-
-        else:
-            save_to_file = os.path.join(save_to, str(idx) + f'.wav')
-            soundfile.write(save_to_file, mic_sig, fs)
-            if save_dp:
-                save_to_file = os.path.join(save_to, str(idx) + f'_dp.wav')
-                soundfile.write(save_to_file, mic_sig_dp, fs)
-            save_to_file = os.path.join(save_to, str(idx) + f'_info.npz')
-            np.savez(save_to_file, **{**sa_cfg, **annos})
+        save_to_file = os.path.join(save_to, str(idx) + f'.wav')
+        soundfile.write(save_to_file, mic_sig, fs)
+        if save_dp:
+            save_to_file = os.path.join(save_to, str(idx) + f'_dp.wav')
+            soundfile.write(save_to_file, mic_sig_dp, fs)
+        save_to_file = os.path.join(save_to, str(idx) + f'_info.npz')
+        np.savez(save_to_file, **{**sa_cfg, **annos})
  
     def generate_annotation(
         self,

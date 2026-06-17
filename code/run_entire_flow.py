@@ -29,7 +29,7 @@ def main():
     # Parse arguments for the flow script itself?
     # Actually, we want to treat unknown arguments as flags for run_pretrain.
     
-    parser = argparse.ArgumentParser(description='Run entire SAR-SSL flow', add_help=False)
+    parser = argparse.ArgumentParser(description='Run entire SAC_Alignment flow', add_help=False)
     parser.add_argument('--time', type=str, default=None, help='Force specific timestamp')
     parser.add_argument('--ds-only', action='store_true', help='Skip pretraining and visualization (commands 1-3)')
     parser.add_argument('--ds-trainmode', type=str, default='finetune', help='Downstream train mode (default: finetune)')

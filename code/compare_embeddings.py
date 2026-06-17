@@ -55,10 +55,10 @@ MODEL_NAME_MAP = {
         "01311252": "CCSR + New Version of Feat Sim w. 5 features (coherences, gcc max, tdoa), BN, sigma 1, temp 0.3",
         "02010901": "Ours (CCSR + SAC Loss)",
         "02011216": "CCSR + New Version of Feat Sim w. 5 features (coherences, gcc max, tdoa), BN, sigma 1, temp 0.5",
-        "02021006": "AE + FeatSim",
+        "02021006": "AE + SAC",
         "02041034": "CCSR Run 2",
         "02041438": "No Pretrain",
-        "02121359": "Only FeatSim"
+        "02121359": "Only SAC"
     }
 
 class VisDataset(at_dataset.FixMicSigDataset):
@@ -119,7 +119,6 @@ def load_and_extract(exp_dir, device, tasks):
     spec_dembed = 512
     spat_dembed = 256
     spectral_enc_input = 'all'
-    hierarchical = False
 
     if os.path.exists(config_path):
         try:
@@ -130,7 +129,6 @@ def load_and_extract(exp_dir, device, tasks):
                     spec_dembed = args_dict.get('spec_dembed', 512)
                     spat_dembed = args_dict.get('spat_dembed', 256)
                     spectral_enc_input = args_dict.get('spectral_enc_input', 'all')
-                    hierarchical = args_dict.get('hierarchical', False)
         except Exception as e:
             print(f"Warning: Failed to load config.json: {e}")
 
@@ -139,11 +137,10 @@ def load_and_extract(exp_dir, device, tasks):
         sig_shape=(nf, nt, 2, 2), 
         pretrain=True, 
         device=device,
-        contrastive_learning=False,
         spec_dembed=spec_dembed,
         spat_dembed=spat_dembed,
         spectral_enc_input=spectral_enc_input,
-        hierarchical=hierarchical
+
     )
     
     # Load Checkpoint

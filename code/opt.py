@@ -8,7 +8,7 @@ class opt_pretrain():
         time_stamp = time.time()
         local_time = time.localtime(time_stamp)
         self.time = time.strftime('%m%d%H%M', local_time)
-        self.work_dir = os.getcwd() + '/../..' # r'~'
+        self.work_dir = os.getcwd() + '/..' # r'~'
         self.work_dir = os.path.abspath(os.path.expanduser(self.work_dir))
         self.work_dir_local = os.path.abspath(os.path.expanduser(self.work_dir))
 
@@ -51,33 +51,21 @@ class opt_pretrain():
         parser.add_argument('--test', action='store_true', default=False, help='change to test stage of downstream tasks (default: False)')
         parser.add_argument('--test-mode', type=str, default='all', metavar='TestMode', help='test mode (default: all)')
 
-        parser.add_argument('--obt', action='store_true', default=False, help='Use Orthogonal Barlow Twins (OBT) loss between spatial and spectral encoders')
-        parser.add_argument('--hsic', action='store_true', default=False, help='Use HSIC instead of cross-covariance for OBT loss')
 
-        parser.add_argument('--contrastive-learning', '--cl', action='store_true', default=False, help='Use contrastive learning batch sampling')
-        parser.add_argument('--contrastive-learning-data-aug', '--clda', action='store_true', default=False, help='Use data augmentation in contrastive learning batch sampling')
-        parser.add_argument('--contrastive-learning-data-aug-stronger', '--clda_s', action='store_true', default=False, help='Use strong data augmentation in contrastive learning batch sampling')
         parser.add_argument('--no-wandb', action='store_true', default=False, help='Disable Weights & Biases logging (default: False)')
         parser.add_argument('--debug', action='store_true', default=False, help='Enable debug mode with extensive logging (default: False)')
-        parser.add_argument('--data-aug', '--da', action='store_true', default=False, help='Use data augmentation without contrastive learning batch sampling')
-        parser.add_argument('--num-rooms-cl', type=int, default=300, help='Total number of rooms for CL')
-        parser.add_argument('--num-utterances-cl', type=int, default=300, help='Total number of utterances per room for CL')
-        parser.add_argument('--cl-n-distinct', type=int, default=0, help='Number of distinct samples per batch for CL with DA. If 0, uses all augmentations (BS/8).')
+
         parser.add_argument('--spec-dembed', type=int, default=512, metavar='SpecDembed', help='spectral embedding dimension (default: 512)')
         parser.add_argument('--spat-dembed', type=int, default=256, metavar='SpatDembed', help='spatial embedding dimension (default: 256)')
         parser.add_argument('--spectral-enc-input', type=str, default='all', metavar='SpecEncInput', help="input to spectral encoder: 'all' or 'mono' (default: all)")
         parser.add_argument('--description', '--d', type=str, default=None, help='Description of the experiment to be saved in description.txt')
         parser.add_argument('--num-train-samples', type=int, default=None, help='Number of training samples to override directory counting')
-        parser.add_argument('--feature-sim-loss', action='store_true', default=False, help='Enable Feature Similarity Loss')
-        parser.add_argument('--feature-sim-loss-weight', type=float, default=1.0, help='Weight for Feature Similarity Loss (default: 1.0)')
+        parser.add_argument('--sac-loss', action='store_true', default=False, help='Enable SAC Loss')
+        parser.add_argument('--sac-loss-weight', type=float, default=1.0, help='Weight for SAC Loss (default: 1.0)')
         parser.add_argument('--gen-metrics', action='store_true', default=False, help='Generate metrics histograms (default: False)')
-        parser.add_argument('--hierarchical', action='store_true', default=False, help='Enable hierarchical spatial encoder (split embedding) (default: False)')
-        parser.add_argument('--feature-sim-sigma', type=float, default=1.0, help='Sigma for Feature Similarity Loss (default: 1.0)')
-        parser.add_argument('--feature-sim-temperature', type=float, default=0.3, help='Temperature for Feature Similarity Loss (default: 0.3)')
-        parser.add_argument('--hierarchical-feature-sim-room-temperature', type=float, default=0.2, help='Room Temperature for Hierarchical Feature Similarity Loss (default: 0.2)')
-        parser.add_argument('--hierarchical-feature-sim-room-sigma', type=float, default=1.0, help='Room Sigma for Hierarchical Feature Similarity Loss (default: 1.0)')
-        parser.add_argument('--hierarchical-feature-sim-doa-temperature', type=float, default=0.4, help='DOA Temperature for Hierarchical Feature Similarity Loss (default: 0.4)')
-        parser.add_argument('--hierarchical-feature-sim-doa-sigma', type=float, default=0.5, help='DOA Sigma for Hierarchical Feature Similarity Loss (default: 0.4)')
+        parser.add_argument('--sac-sigma', type=float, default=1.0, help='Sigma for SAC Loss (default: 1.0)')
+        parser.add_argument('--sac-temperature', type=float, default=0.15, help='Temperature for SAC Loss (default: 0.15)')
+
         parser.add_argument('--exp-dir', type=str, default='exp', help='Experiment directory name (default: exp)')
 
         parser.add_argument('--no-rec-loss', action='store_true', default=False, help='Disable reconstruction loss (default: False)')
@@ -93,10 +81,6 @@ class opt_pretrain():
         self.time = args.time
         self.work_dir = args.work_dir
         self.exp_dir = args.exp_dir
-        self.cl = args.contrastive_learning
-        self.clda = args.contrastive_learning_data_aug
-        self.da = args.data_aug
-        self.clda_s = args.contrastive_learning_data_aug_stronger
 
         args.acoustic_setting = self.acoustic_setting
         
@@ -111,18 +95,10 @@ class opt_pretrain():
         work_dir = self.work_dir
         dirs = {}
 
-        dirs['code'] = work_dir + '/SAR-SSL/code'
+        dirs['code'] = work_dir + '/code'
         dirs['data'] = self.work_dir_local + '/data'
-        if self.cl:
-            dirs['gerdata'] = self.work_dir_local + '/SAR-SSL/data_cl'
-        elif self.clda or self.da:
-            if self.clda_s:
-                dirs['gerdata'] = self.work_dir_local + '/SAR-SSL/data_cl_da_stronger'
-            else:
-                dirs['gerdata'] = self.work_dir_local + '/SAR-SSL/data_cl_da'
-        else:
-            dirs['gerdata'] = self.work_dir_local + '/SAR-SSL/data'
-        dirs['exp'] = work_dir + '/SAR-SSL/' + self.exp_dir
+        dirs['gerdata'] = self.work_dir_local + '/data'
+        dirs['exp'] = work_dir + '/' + self.exp_dir
 
         dirs['micsig_simu_pretrain'] = dirs['gerdata'] + '/MicSig/simu/pretrain'
         dirs['micsig_simu_preval'] = dirs['gerdata'] + '/MicSig/simu/preval'
@@ -170,7 +146,7 @@ class opt_downstream():
         time_stamp = time.time()
         local_time = time.localtime(time_stamp)
         self.time = time.strftime('%m%d%H%M', local_time)
-        self.work_dir = os.getcwd() + '/../..' # r'~'
+        self.work_dir = os.getcwd() + '/..' # r'~'
         self.work_dir = os.path.abspath(os.path.expanduser(self.work_dir))
         self.work_dir_local = os.path.abspath(os.path.expanduser(self.work_dir))
 
@@ -331,12 +307,12 @@ class opt_downstream():
         work_dir = self.work_dir
         dirs = {}
 
-        dirs['code'] = work_dir + '/SAR-SSL/code'
+        dirs['code'] = work_dir + '/code'
         # dirs['data'] = work_dir + '/data'
-        # dirs['gerdata'] = work_dir + '/SAR-SSL/data'
+        # dirs['gerdata'] = work_dir + '/data'
         dirs['data'] = self.work_dir_local + '/data'
-        dirs['gerdata'] = self.work_dir_local + '/SAR-SSL/data'
-        dirs['exp'] = work_dir + '/SAR-SSL/' + self.exp_dir
+        dirs['gerdata'] = self.work_dir_local + '/data'
+        dirs['exp'] = work_dir + '/' + self.exp_dir
 
         dirs['srcsig_train'] = dirs['data'] + '/SrcSig/wsj0/tr'
         dirs['srcsig_val'] = dirs['data'] + '/SrcSig/wsj0/dt'

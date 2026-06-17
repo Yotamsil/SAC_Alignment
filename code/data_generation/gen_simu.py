@@ -204,12 +204,6 @@ def GenerateRandomMicSig(
     gpu_conv: bool=False,
     gpus: List[int]=[0,0,1,1],
     use_gpu: bool=True,
-    contrastive_learning: bool=False,
-    num_rooms_for_cl: int=300,
-    num_utterances_for_cl: int=300,
-    contrastive_learning_data_aug: bool=False,
-    spat_aug_coef: float=1.0,
-    spec_aug_coef: float=1.0,
     ): 
  
     if traj_pt_mode == 'time':
@@ -261,90 +255,29 @@ def GenerateRandomMicSig(
         spatialacoustics = SpatialAcoustics()
         roomir = RoomImpulseResponse(fs=fs, c=c, ism_db=ism_db) 
         sa_cfgs = []
-        if contrastive_learning:
-            data_num = num_rooms_for_cl * num_utterances_for_cl
-            print(f'Contrastive Learning Mode: Generating {num_rooms_for_cl} rooms, each with {num_utterances_for_cl} utterances. Total data_num: {data_num}')
-            
-            for room_idx in range(num_rooms_for_cl):
-                if (room_idx+1)%10 == 0:
-                     print('Generating MicSig config: {}/{} rooms ({}%)'.format(room_idx+1, num_rooms_for_cl, round((room_idx+1)/num_rooms_for_cl*100,2)))
-                
-                # Generate one random spatial acoustic config per room
-                sa_cfg = spatialacoustics.generate_random_spatial_acoustics(
-                    room_sz_range=room_sz_range, 
-                    T60_range=T60_range, 
-                    abs_weights_range=abs_weights_range, 
-                    c=c,
-                    ism_db=ism_db,
-                    mic_array_cfg=mic_array_cfg,
-                    array_pos_ratio_range=array_pos_ratio_range,
-                    num_source_range=num_source_range, 
-                    source_state=source_state,
-                    min_src_array_dist=min_src_array_dist, 
-                    min_src_boundary_dist=min_src_boundary_dist, 
-                    traj_pt_mode=traj_pt_mode,
-                    nb_points=nb_points,
-                    room_cfg=None,
-                    seed=seed,
-                    idx=room_idx # Use room_idx as seed offset for unique rooms
-                )
-                
-                # Duplicate this config for num_utterances_for_cl times
-                for _ in range(num_utterances_for_cl):
-                    sa_cfgs.append(sa_cfg)
 
-        elif contrastive_learning_data_aug:
-            # New mode: generates 8 augmented versions for each base sample
-            num_base_samples = data_num // 8
-            print(f'Contrastive Learning Data Aug Mode: Generating {num_base_samples} base samples, each augmented to 8 versions. Total data_num: {data_num}')
-            
-            for idx in range(num_base_samples):
-                if (idx+1)%1000 == 0:
-                    print('Generating MicSig config: {}/{} ({}%)'.format(idx+1, num_base_samples, round((idx+1)/num_base_samples*100,2)))
-                
-                sa_cfg = spatialacoustics.generate_random_spatial_acoustics(
-                    room_sz_range=room_sz_range, 
-                    T60_range=T60_range, 
-                    abs_weights_range=abs_weights_range, 
-                    c=c,
-                    ism_db=ism_db,
-                    mic_array_cfg=mic_array_cfg,
-                    array_pos_ratio_range=array_pos_ratio_range,
-                    num_source_range=num_source_range, 
-                    source_state=source_state,
-                    min_src_array_dist=min_src_array_dist, 
-                    min_src_boundary_dist=min_src_boundary_dist, 
-                    traj_pt_mode=traj_pt_mode,
-                    nb_points=nb_points,
-                    room_cfg=None,
-                    seed=seed,
-                    idx=idx
-                )
-                sa_cfgs.append(sa_cfg)
-
-        else:
-            for idx in range(data_num):
-                if (idx+1)%10000 == 0:
-                    print('Generating MicSig config: {}/{} ({}%)'.format(idx+1, data_num, round((idx+1)/data_num*100,2)))
-                sa_cfg = spatialacoustics.generate_random_spatial_acoustics(
-                    room_sz_range=room_sz_range, 
-                    T60_range=T60_range, 
-                    abs_weights_range=abs_weights_range, 
-                    c=c,
-                    ism_db=ism_db,
-                    mic_array_cfg=mic_array_cfg,
-                    array_pos_ratio_range=array_pos_ratio_range,
-                    num_source_range=num_source_range, 
-                    source_state=source_state,
-                    min_src_array_dist=min_src_array_dist, 
-                    min_src_boundary_dist=min_src_boundary_dist, 
-                    traj_pt_mode=traj_pt_mode,
-                    nb_points=nb_points,
-                    room_cfg=None,
-                    seed=seed,
-                    idx=idx
-                )
-                sa_cfgs.append(sa_cfg)
+        for idx in range(data_num):
+            if (idx+1)%10000 == 0:
+                print('Generating MicSig config: {}/{} ({}%)'.format(idx+1, data_num, round((idx+1)/data_num*100,2)))
+            sa_cfg = spatialacoustics.generate_random_spatial_acoustics(
+                room_sz_range=room_sz_range, 
+                T60_range=T60_range, 
+                abs_weights_range=abs_weights_range, 
+                c=c,
+                ism_db=ism_db,
+                mic_array_cfg=mic_array_cfg,
+                array_pos_ratio_range=array_pos_ratio_range,
+                num_source_range=num_source_range, 
+                source_state=source_state,
+                min_src_array_dist=min_src_array_dist, 
+                min_src_boundary_dist=min_src_boundary_dist, 
+                traj_pt_mode=traj_pt_mode,
+                nb_points=nb_points,
+                room_cfg=None,
+                seed=seed,
+                idx=idx
+            )
+            sa_cfgs.append(sa_cfg)
 
         # Save to npz
         np.savez_compressed(save_to_file, 
@@ -395,10 +328,7 @@ def GenerateRandomMicSig(
     pbar = tqdm.tqdm(total=data_num)
     pbar.set_description('generating rirs|microphone signals')
 
-    if contrastive_learning_data_aug:
-        gen_range = range(data_num // 8)
-    else:
-        gen_range = range(data_num)
+    gen_range = range(data_num)
 
     if use_gpu:
         def init_env_var(gpus: List[int]):
@@ -427,28 +357,18 @@ def GenerateRandomMicSig(
                 save_dp=save_dp,
                 gpu_conv=gpu_conv,
                 seed=seed,
-                contrastive_learning=contrastive_learning,
-                num_utterances_for_cl=num_utterances_for_cl,
-                contrastive_learning_data_aug=contrastive_learning_data_aug,
-                spat_aug_coef=spat_aug_coef,
-                spec_aug_coef=spec_aug_coef,
+
             ),
             gen_range,
             chunksize=100,
         ):
-            if contrastive_learning_data_aug:
-                pbar.update(8)
-            else:
-                pbar.update()
+            pbar.update()
         p.close()
         p.join()
 
     else:
         for idx in gen_range:
-            if contrastive_learning_data_aug:
-                pbar.update(8)
-            else:
-                pbar.update()
+            pbar.update()
             mic_sig_or_rir.generate_microphone_signal(
                 idx=idx, 
                 sa_cfgs=sa_cfgs, 
@@ -462,11 +382,7 @@ def GenerateRandomMicSig(
                 save_dp=save_dp,
                 gpu_conv=gpu_conv,
                 seed=seed,
-                contrastive_learning=contrastive_learning,
-                num_utterances_for_cl=num_utterances_for_cl,
-                contrastive_learning_data_aug=contrastive_learning_data_aug,
-                spat_aug_coef=spat_aug_coef,
-                spec_aug_coef=spec_aug_coef,
+
                 )
 
 

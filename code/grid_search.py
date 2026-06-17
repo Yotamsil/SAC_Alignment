@@ -65,8 +65,8 @@ def load_and_aggregate_results(exp_dir_full, tasks):
                 data = json.load(f)
                 if isinstance(data, list) and len(data) > 0:
                     args_dict = data[0]
-                    sigma = args_dict.get('feature_sim_sigma')
-                    temp = args_dict.get('feature_sim_temperature')
+                    sigma = args_dict.get('sac_sigma')
+                    temp = args_dict.get('sac_temperature')
                     
                     if sigma is None or temp is None:
                         # Fallback or skip if parameters not found
@@ -192,8 +192,8 @@ def get_existing_experiments(exp_dir_full):
                 data = json.load(f)
                 if isinstance(data, list) and len(data) > 0:
                     args_dict = data[0]
-                    sigma = args_dict.get('feature_sim_sigma')
-                    temp = args_dict.get('feature_sim_temperature')
+                    sigma = args_dict.get('sac_sigma')
+                    temp = args_dict.get('sac_temperature')
                     if sigma is not None and temp is not None:
                         existing_params.add((sigma, temp))
         except Exception:
@@ -207,8 +207,9 @@ def main():
     
     script_start_time = get_time_stamp()
     exp_dir = "exp_grid_search"
-    work_dir = os.path.abspath(os.path.join(os.getcwd(), '../..'))
-    exp_dir_full = os.path.join(work_dir, 'SAR-SSL', exp_dir)
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    work_dir = os.path.abspath(os.path.join(script_dir, '..'))
+    exp_dir_full = os.path.join(work_dir, exp_dir)
     
     os.makedirs(exp_dir_full, exist_ok=True)
     
@@ -235,9 +236,9 @@ def main():
             cmd_pretrain = (
                 f"python run_pretrain.py --pretrain --simu-exp --gpu-id 0, "
                 f'--d "{description}" '
-                f"--num-train-samples 50000 --nepoch 10 --feature-sim-loss --no-wandb "
+                f"--num-train-samples 50000 --nepoch 10 --sac-loss --no-wandb "
                 f"--exp-dir {exp_dir} "
-                f"--feature-sim-sigma {sigma} --feature-sim-temperature {temp} "
+                f"--sac-sigma {sigma} --sac-temperature {temp} "
                 f"--time {run_timestamp}"
             )
             run_command(cmd_pretrain, f"Pretrain (Sig={sigma}, Temp={temp})", log_dir=exp_dir_full)

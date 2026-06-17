@@ -510,8 +510,11 @@ def analyze(args):
 
     print(f"Analysis complete. Plots saved to {args.output_dir}")
 if __name__ == "__main__":
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    default_data_path = os.path.abspath(os.path.join(script_dir, "..", "data", "MicSig", "simu", "pretrain"))
+
     parser = argparse.ArgumentParser()
-    parser.add_argument("--data_path", type=str, default="/storage/yotam/SAR-SSL/SAR-SSL/data/MicSig/simu/pretrain/", help="Path to dataset")
+    parser.add_argument("--data_path", type=str, default=default_data_path, help="Path to dataset")
     parser.add_argument("--output_dir", type=str, default="./analysis_results", help="Directory to save plots")
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--num_stat_samples", type=int, default=100, help="Number of batches for calculating stats")

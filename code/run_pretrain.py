@@ -321,7 +321,7 @@ if args.pretrain:
 if args.test:
 	args.wandb = False
 if args.wandb:
-	wandb.init(project='SAR-SSL', config=args, name=args.description)
+	wandb.init(project='SAC_Alignment', config=args, name=args.description)
 
 # Acoustic setting parameters
 assert args.source_state == 'static', 'Source state model unrecognized~'
@@ -343,7 +343,7 @@ print(f"T: {T:.3f}, nt: {nt}, nf: {nf}")
 
 # Network
 if args.pretrain | args.test:
-	net = at_model.SARSSL(sig_shape=(nf, nt, 2, 2), pretrain=True, device=device, contrastive_learning=args.contrastive_learning, num_utterances=args.num_utterances_cl, contrastive_learning_data_aug=args.contrastive_learning_data_aug, obt=args.obt, hsic=args.hsic, feature_sim_loss=args.feature_sim_loss, feature_sim_loss_weight=args.feature_sim_loss_weight, feature_sim_sigma=args.feature_sim_sigma, feature_sim_temperature=args.feature_sim_temperature, hierarchical_feature_sim_room_temperature=args.hierarchical_feature_sim_room_temperature, hierarchical_feature_sim_room_sigma=args.hierarchical_feature_sim_room_sigma, hierarchical_feature_sim_doa_temperature=args.hierarchical_feature_sim_doa_temperature, hierarchical_feature_sim_doa_sigma=args.hierarchical_feature_sim_doa_sigma, nepoch=args.nepoch, pretrain_mode=args.pretrain_mode, spec_dembed=args.spec_dembed, spat_dembed=args.spat_dembed, spectral_enc_input=args.spectral_enc_input, debug=args.debug, hierarchical=args.hierarchical, rec_loss=args.rec_loss)
+	net = at_model.SARSSL(sig_shape=(nf, nt, 2, 2), pretrain=True, device=device, sac_loss=args.sac_loss, sac_loss_weight=args.sac_loss_weight, sac_sigma=args.sac_sigma, sac_temperature=args.sac_temperature, nepoch=args.nepoch, pretrain_mode=args.pretrain_mode, spec_dembed=args.spec_dembed, spat_dembed=args.spat_dembed, spectral_enc_input=args.spectral_enc_input, debug=args.debug, rec_loss=args.rec_loss)
 if args.pretrain_frozen_encoder:
 	net = at_model.SARSSL(sig_shape=(nf, nt, 2, 2), pretrain=False, device=device, pretrain_frozen_encoder=True, spec_dembed=args.spec_dembed, spat_dembed=args.spat_dembed, spectral_enc_input=args.spectral_enc_input)
 
@@ -393,29 +393,16 @@ if args.pretrain:
 		history['loss_test_locata'] = []
 		history['loss_test_ace'] = []
 
-	if args.contrastive_learning or args.contrastive_learning_data_aug:
-		history['loss_cl_spat_train'] = []
-		history['loss_cl_spec_train'] = []
-		if args.simu_exp:
-			history['loss_cl_spat_val_sim'] = []
-			history['loss_cl_spec_val_sim'] = []
-		else:
-			history['loss_cl_spat_val_real'] = []
-			history['loss_cl_spec_val_real'] = []
 
-	if args.obt:
-		history['loss_obt_train'] = []
-		if args.simu_exp:
-			history['loss_obt_val_sim'] = []
-		else:
-			history['loss_obt_val_real'] = []
 
-	if args.feature_sim_loss:
-		history['loss_feat_sim_train'] = []
+
+
+	if args.sac_loss:
+		history['loss_sac_train'] = []
 		if args.simu_exp:
-			history['loss_feat_sim_val_sim'] = []
+			history['loss_sac_val_sim'] = []
 		else:
-			history['loss_feat_sim_val_real'] = []
+			history['loss_sac_val_real'] = []
 
 	remove_spkoverlap = True
 	prob_mode = ['duration', 'micpair']
@@ -427,7 +414,7 @@ if args.pretrain:
 			fs = fs,
 			dataset_sz=data_num['train'],
 			transforms = None,
-            sort=args.contrastive_learning or args.contrastive_learning_data_aug
+            sort=False
 			)
 		dataset_preval = at_dataset.FixMicSigDataset( 
 			data_dir = dirs['micsig_simu_preval'], 
@@ -513,25 +500,7 @@ if args.pretrain:
 
 	kwargs = {'num_workers': args.workers, 'pin_memory': True}  if use_cuda else {}
 
-	if args.contrastive_learning:
-		batch_sampler = ContrastiveBatchSampler(
-			num_rooms=args.num_rooms_cl,
-			num_utterances=args.num_utterances_cl,
-			batch_size=args.bs[0],
-			rooms_per_batch=8,
-			utterances_per_batch=16
-		)
-		dataloader_pretrain = torch.utils.data.DataLoader(dataset=dataset_pretrain, batch_sampler=batch_sampler, **kwargs)
-	elif args.contrastive_learning_data_aug:
-		batch_sampler = ContrastiveAugmentationBatchSampler(
-			total_samples=data_num['train'],
-			batch_size=args.bs[0],
-			augmentations_per_sample=8,
-            n_distinct_samples=args.cl_n_distinct
-		)
-		dataloader_pretrain = torch.utils.data.DataLoader(dataset=dataset_pretrain, batch_sampler=batch_sampler, **kwargs)
-	else:
-		dataloader_pretrain = torch.utils.data.DataLoader(dataset=dataset_pretrain, batch_size=args.bs[0], shuffle=True, **kwargs)
+	dataloader_pretrain = torch.utils.data.DataLoader(dataset=dataset_pretrain, batch_size=args.bs[0], shuffle=True, **kwargs)
 
 	if args.simu_exp:
 		dataloader_preval_sim = torch.utils.data.DataLoader(dataset=dataset_preval, batch_size=args.bs[1], shuffle=False, **kwargs)
@@ -598,18 +567,18 @@ if args.pretrain:
 			lr = 0.0001
 			
 		set_random_seed(seeds['train']+epoch)
-		loss_train, diff_train, data_vis_train, loss_cl_spat_train, loss_cl_spec_train, obt_train, loss_gen_train, loss_feat_sim_train = learner.pretrain_epoch(dataloader_pretrain, lr=lr, epoch=epoch, return_diff=True)
+		loss_train, diff_train, data_vis_train, loss_gen_train, loss_sac_train = learner.pretrain_epoch(dataloader_pretrain, lr=lr, epoch=epoch, return_diff=True)
 		if args.simu_exp:
 			set_random_seed(seeds['val']) # can be fixed when there is one card, where therea are multiple cards, inputs are fix but network are not
-			loss_val_sim, diff_val_sim, data_vis_val_sim, loss_cl_spat_val_sim, loss_cl_spec_val_sim, cka_val_sim, obt_val_sim, loss_gen_val_sim, loss_feat_sim_val_sim, _, _ = learner.pretest_epoch(dataloader_preval_sim, return_diff=True)
+			loss_val_sim, diff_val_sim, data_vis_val_sim, cka_val_sim, loss_gen_val_sim, loss_sac_val_sim, _, _ = learner.pretest_epoch(dataloader_preval_sim, return_diff=True)
 			print('Val loss sim: {:.4f}'.format(loss_val_sim) )
 		else:
 			set_random_seed(seeds['val']) 
-			loss_val_real, diff_val_real, data_vis_val_real, loss_cl_spat_val_real, loss_cl_spec_val_real, cka_val_real, obt_val_real, loss_gen_val_real, loss_feat_sim_val_real, _, _ = learner.pretest_epoch(dataloader_preval_real, return_diff=True)
+			loss_val_real, diff_val_real, data_vis_val_real, cka_val_real, loss_gen_val_real, loss_sac_val_real, _, _ = learner.pretest_epoch(dataloader_preval_real, return_diff=True)
 			set_random_seed(seeds['test'])
-			loss_test_locata, diff_test_locata, data_vis_test_locata, _, _, _, _, loss_gen_test_locata, _, _, _ = learner.pretest_epoch(dataloader_pretest_locata, return_diff=True)
+			loss_test_locata, diff_test_locata, data_vis_test_locata, _, loss_gen_test_locata, _, _, _ = learner.pretest_epoch(dataloader_pretest_locata, return_diff=True)
 			set_random_seed(seeds['test'])
-			loss_test_ace, diff_test_ace, data_vis_test_ace, _, _, _, _, loss_gen_test_ace, _, _, _ = learner.pretest_epoch(dataloader_pretest_ace, return_diff=True)
+			loss_test_ace, diff_test_ace, data_vis_test_ace, _, loss_gen_test_ace, _, _, _ = learner.pretest_epoch(dataloader_pretest_ace, return_diff=True)
 
 			print('Val loss real: {:.4f}'.format(loss_val_real) )
 			print('Test loss locata: {:.4f}'.format(loss_test_locata) )
@@ -652,40 +621,34 @@ if args.pretrain:
 				'train/loss': loss_train,
 				'train/lr': lr,
 				'train/diff': diff_train,
-				'train/loss_cl_spat': loss_cl_spat_train,
-				'train/loss_cl_spec': loss_cl_spec_train,
+
 			}
 			if args.rec_loss:
 				log_dict['train/loss_recon'] = loss_gen_train
-			if args.obt:
-				log_dict['train/obt'] = obt_train
+
 			
-			if args.feature_sim_loss:
-				log_dict['train/loss_feat_sim'] = loss_feat_sim_train
+			if args.sac_loss:
+				log_dict['train/loss_sac'] = loss_sac_train
 			
 			if args.simu_exp:
 				log_dict.update({
 					'val_sim/loss': loss_val_sim,
 					'val_sim/diff': diff_val_sim,
-					'val_sim/loss_cl_spat': loss_cl_spat_val_sim,
-					'val_sim/loss_cl_spec': loss_cl_spec_val_sim,
+
 				})
 				if args.rec_loss:
 					log_dict['val_sim/loss_recon'] = loss_gen_val_sim
-				if args.obt:
-					log_dict['val_sim/obt'] = obt_val_sim
+
 			else:
 				log_dict.update({
 					'val_real/loss': loss_val_real,
 					'val_real/diff': diff_val_real,
-					'val_real/loss_cl_spat': loss_cl_spat_val_real,
-					'val_real/loss_cl_spec': loss_cl_spec_val_real,
+
 				})
 				if args.rec_loss:
 					log_dict['val_real/loss_recon'] = loss_gen_val_real
 
-				if args.obt:
-					log_dict['val_real/obt'] = obt_val_sim
+
 				
 				log_dict.update({
 					'test_locata/loss': loss_test_locata,
@@ -722,25 +685,12 @@ if args.pretrain:
 			history['loss_test_locata'].append(loss_test_locata)
 			history['loss_test_ace'].append(loss_test_ace)
 
-		if args.contrastive_learning or args.contrastive_learning_data_aug:
-			history['loss_cl_spat_train'].append(loss_cl_spat_train)
-			history['loss_cl_spec_train'].append(loss_cl_spec_train)
-			if args.simu_exp:
-				history['loss_cl_spat_val_sim'].append(loss_cl_spat_val_sim)
-				history['loss_cl_spec_val_sim'].append(loss_cl_spec_val_sim)
-			else:
-				history['loss_cl_spat_val_real'].append(loss_cl_spat_val_real)
-				history['loss_cl_spec_val_real'].append(loss_cl_spec_val_real)
 
-		if args.obt:
-			history['loss_obt_train'].append(obt_train)
-			if args.simu_exp:
-				history['loss_obt_val_sim'].append(obt_val_sim)
-			else:
-				history['loss_obt_val_real'].append(obt_val_real)
+
+
 		
-		if args.feature_sim_loss:
-			history['loss_feat_sim_train'].append(loss_feat_sim_train)
+		if args.sac_loss:
+			history['loss_sac_train'].append(loss_sac_train)
 
 		plot_learning_curve(history, dirs['log_pretrain'] + '/learning_curve.png')
 
@@ -775,11 +725,7 @@ if (args.pretrain_frozen_encoder):
 
 
 	history = {'loss_train': [], 'loss_val_sim': []}
-	if args.contrastive_learning or args.contrastive_learning_data_aug:
-		history['loss_cl_spat_train'] = []
-		history['loss_cl_spec_train'] = []
-		history['loss_cl_spat_val_sim'] = []
-		history['loss_cl_spec_val_sim'] = []
+
 
 	dataset_pretrain = at_dataset.FixMicSigDataset( 
 		data_dir = dirs['micsig_simu_pretrain'], 
@@ -840,20 +786,16 @@ if (args.pretrain_frozen_encoder):
 		
 		lr = lr_schedule(epoch)
 		set_random_seed(epoch)
-		loss_train, diff_train, data_vis_train, loss_cl_spat_train, loss_cl_spec_train, _, loss_gen_train, _ = learner.pretrain_epoch(dataloader_pretrain, lr=lr, epoch=epoch, return_diff=True)
+		loss_train, diff_train, data_vis_train, loss_gen_train, _ = learner.pretrain_epoch(dataloader_pretrain, lr=lr, epoch=epoch, return_diff=True)
 		set_random_seed(args.seed+10001)
-		loss_val_sim, diff_val_sim, data_vis_val_sim, loss_cl_spat_val_sim, loss_cl_spec_val_sim, cka_val_sim, _, loss_gen_val_sim, _, _, _ = learner.pretest_epoch(dataloader_preval_sim, return_diff=True)
+		loss_val_sim, diff_val_sim, data_vis_val_sim, cka_val_sim, loss_gen_val_sim, _, _, _ = learner.pretest_epoch(dataloader_preval_sim, return_diff=True)
 		print('Val loss sim: {:.4f}'.format(loss_val_sim) )
 
 		# Update history and plot learning curve
 		history['loss_train'].append(loss_train)
 		history['loss_val_sim'].append(loss_val_sim)
 
-		if args.contrastive_learning or args.contrastive_learning_data_aug:
-			history['loss_cl_spat_train'].append(loss_cl_spat_train)
-			history['loss_cl_spec_train'].append(loss_cl_spec_train)
-			history['loss_cl_spat_val_sim'].append(loss_cl_spat_val_sim)
-			history['loss_cl_spec_val_sim'].append(loss_cl_spec_val_sim)
+
 		
 		plot_learning_curve(history, dirs['log_pretrain_frozen_encoder'] + '/learning_curve.png')
 
@@ -877,8 +819,7 @@ if (args.pretrain_frozen_encoder):
 				'train/loss_recon': loss_gen_train,
 				'train/lr': lr,
 				'train/diff': diff_train,
-				'train/loss_cl_spat': loss_cl_spat_train,
-				'train/loss_cl_spec': loss_cl_spec_train,
+
 				'val_sim/loss': loss_val_sim,
 				'val_sim/loss_recon': loss_gen_val_sim,
 				'val_sim/diff': diff_val_sim,
@@ -929,7 +870,7 @@ if (args.test):
 		print("Updated model with feature stats from Test Data.")
 
 		# Test
-		loss_test, diff_test, data_vis_test, _, _, cka_test, _, loss_gen_test, _, rank_analysis, metrics_data = learner.pretest_epoch(dataloader_pretest, return_diff=True, analyze_rank=True, gen_metrics=args.gen_metrics)
+		loss_test, diff_test, data_vis_test, cka_test, loss_gen_test, _, rank_analysis, metrics_data = learner.pretest_epoch(dataloader_pretest, return_diff=True, analyze_rank=True, gen_metrics=args.gen_metrics)
 
 		# Gen Metrics Histograms
 		if args.gen_metrics and metrics_data:
@@ -1015,9 +956,7 @@ if (args.test):
 						plt.savefig(os.path.join(metrics_dir, f'{prefix}sim_anchor.png'))
 						plt.close()
 
-			# Check if hierarchical (keys like 'doa', 'room') or flat
-			# We assume if 'raw' is not in top level, it might be nested
-			# Generic hierarchical handling
+			# Handle metrics dictionary
 			def handle_metrics_recursive(data, prefix=''):
 				if 'raw' in data:
 					plot_metrics(data, prefix)
